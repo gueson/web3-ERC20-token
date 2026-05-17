@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web3 读取 ERC20 代币余额</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: system-ui, 'Segoe UI', -apple-system, 'Roboto', sans-serif;
+            background: linear-gradient(135deg, #f5f7fc 0%, #e9eef5 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        .card {
+            background: rgba(255,255,255,0.98);
+            border-radius: 32px;
+            box-shadow: 0 20px 35px -12px rgba(0,0,0,0.2);
+            width: 100%;
+            max-width: 680px;
+            padding: 28px 24px 32px;
+        }
+        h2 { margin: 0 0 8px 0; font-size: 1.8rem; display: flex; align-items: center; gap: 10px; }
+        .sub { color: #5b6e8c; margin-bottom: 24px; font-size: 0.85rem; border-left: 3px solid #3b82f6; padding-left: 12px; }
+        .btn-group { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
+        button {
+            border: none; padding: 10px 18px; border-radius: 60px; font-weight: 600;
+            cursor: pointer; transition: 0.2s; background: #f1f4f9; color: #1e293b;
+        }
+        button.primary { background: #3b82f6; color: white; box-shadow: 0 2px 6px rgba(59,130,246,0.3); }
+        button.primary:hover { background: #2563eb; }
+        button.danger { background: #fee2e2; color: #b91c1c; }
+        button.danger:hover { background: #fecaca; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .info-panel {
+            background: #f8fafc; border-radius: 24px; padding: 18px; margin: 16px 0;
+            border: 1px solid #e2e8f0;
+        }
+        .info-row { margin-bottom: 14px; }
+        .label { font-size: 0.7rem; text-transform: uppercase; font-weight: 600; color: #5b6e8c; }
+        .value {
+            font-family: 'SF Mono', 'Menlo', monospace; background: white; padding: 6px 10px;
+            border-radius: 14px; word-break: break-all; margin-top: 4px;
+            border: 1px solid #e2e8f0; font-size: 0.85rem;
+        }
+        .token-row {
+            display: flex; justify-content: space-between; align-items: center;
+            background: white; border-radius: 20px; padding: 10px 16px; margin: 10px 0;
+            border: 1px solid #e2e8f0;
+        }
+        .token-symbol { font-weight: 700; font-size: 1.1rem; }
+        .token-balance { font-family: monospace; font-weight: 600; }
+        .error-box { background: #fff1f0; border-left: 5px solid #f97316; padding: 12px; border-radius: 16px; margin-top: 16px; color: #9b2c1d; font-size: 0.8rem; }
+        .status-badge {
+            display: inline-block; background: #22c55e20; color: #15803d; border-radius: 40px;
+            padding: 4px 12px; font-size: 0.7rem; font-weight: 600; margin-left: 10px;
+        }
+        hr { margin: 20px 0; border: 0; border-top: 1px solid #e2e8f0; }
+        footer { text-align: center; font-size: 0.7rem; margin-top: 24px; color: #7e8aa2; }
+        .token-header { display: flex; justify-content: space-between; font-size: 0.75rem; color: #5b6e8c; padding: 0 12px; margin-top: 12px; }
+        .token-list { margin-top: 8px; }
+        .refresh-hint { font-size: 0.7rem; text-align: right; color: #7e8aa2; margin-top: 8px; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+</head>
+<body>
+<div class="card">
+    <h2>💰 代币余额看板 <span id="connectionStatus" class="status-badge">未连接</span></h2>
+    <div class="sub">连接钱包 → 自动读取 ETH 及 ERC20 代币余额</div>
+
+    <div class="btn-group">
+        <button id="connectBtn" class="primary">🔗 连接钱包</button>
+        <button id="disconnectBtn" style="display: none;">🚪 断开连接</button>
+        <button id="refreshBtn" class="primary" style="background:#4b5563;">🔄 手动刷新</button>
+    </div>
+
+    <!-- 账户信息 -->
+    <div id="infoContainer" style="display: none;">
+        <div class="info-panel">
+            <div class="info-row">
+                <div class="label">🌐 网络 Chain ID</div>
+                <div id="chainIdValue" class="value">—</div>
+            </div>
+            <div class="info-row">
+                <div class="label">👤 账户地址</div>
+                <div id="addressValue" class="value">—</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 余额展示区 -->
+    <div id="balancePanel" style="display: none;">
+        <hr>
+        <h3>📊 资产余额</h3>
+        <div class="token-row">
+            <span class="token-symbol">Ξ ETH</span>
+            <span id="ethBalance" class="token-balance">—</span>
+        </div>
+        <div class="token-header">
+            <span>代币</span>
+            <span>余额</span>
+        </div>
+        <div id="tokenList" class="token-list">
+            <!-- 动态插入 ERC20 代币余额 -->
+        </div>
+        <div class="refresh-hint">💡 切换账户或网络后自动刷新</div>
+    </div>
+
+    <!-- 配置区（可自定义代币） -->
+    <div style="margin-top: 20px; font-size:0.8rem; background:#f1f5f9; border-radius: 20px; padding: 12px;">
+        <details>
+            <summary>⚙️ 自定义 ERC20 代币（可选）</summary>
+            <div style="margin-top: 10px;">
+                <div style="margin-bottom:8px;">
+                    <label>代币1 地址: </label>
+                    <input type="text" id="token1Address" placeholder="0x..." style="width:100%; padding:6px; border-radius:12px; border:1px solid #ccc;">
+                    <label>代币1 名称(可选): </label>
+                    <input type="text" id="token1Symbol" placeholder="如: LINK" style="width:100%; margin-top:4px;">
+                </div>
+                <div>
+                    <label>代币2 地址: </label>
+                    <input type="text" id="token2Address" placeholder="0x..." style="width:100%; padding:6px; border-radius:12px; border:1px solid #ccc;">
+                    <label>代币2 名称(可选): </label>
+                    <input type="text" id="token2Symbol" placeholder="如: USDC" style="width:100%; margin-top:4px;">
+                </div>
+                <button id="updateTokensBtn" style="margin-top:12px; background:#3b82f6; color:white; border:none; padding:6px 12px; border-radius:20px;">更新并刷新</button>
+                <p style="font-size:0.7rem; margin-top:8px;">默认展示 Sepolia 测试网上两个已知代币（LINK 和 UNI），你可以替换为任何 ERC20 地址。</p>
+            </div>
+        </details>
+    </div>
+
+    <div id="errorMsg" class="error-box" style="display: none;"></div>
+    <footer>在 Sepolia 测试网练习 | 只读调用不消耗 Gas</footer>
+</div>
+
+<script>
+    // ---------- DOM 元素 ----------
+    const connectBtn = document.getElementById('connectBtn');
+    const disconnectBtn = document.getElementById('disconnectBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const infoContainer = document.getElementById('infoContainer');
+    const balancePanel = document.getElementById('balancePanel');
+    const errorDiv = document.getElementById('errorMsg');
+    const chainIdSpan = document.getElementById('chainIdValue');
+    const addressSpan = document.getElementById('addressValue');
+    const connectionStatusSpan = document.getElementById('connectionStatus');
+    const ethBalanceSpan = document.getElementById('ethBalance');
+    const tokenListDiv = document.getElementById('tokenList');
+    const token1AddressInput = document.getElementById('token1Address');
+    const token1SymbolInput = document.getElementById('token1Symbol');
+    const token2AddressInput = document.getElementById('token2Address');
+    const token2SymbolInput = document.getElementById('token2Symbol');
+    const updateTokensBtn = document.getElementById('updateTokensBtn');
+
+    // ---------- 全局变量 ----------
+    let currentProvider = null;      // ethers.BrowserProvider
+    let currentSigner = null;        // 签名者（只读不需要，但备用）
+    let currentAddress = null;
+    let isConnected = false;
+    let currentChainId = null;
+
+    // ---------- 默认 ERC20 代币配置（Sepolia 测试网上可用的） ----------
+    // 从公开资料获取：Chainlink (LINK) 在 Sepolia 上的地址，Uniswap (UNI) 在 Sepolia 上的地址
+    // 如果某些地址无余额，会显示 0，不影响学习。你也可以替换为自己部署的或已知有余额的代币。
+    let tokenList = [
+        { address: "0x779877A7B0D9E8603169DdbD7836e478b4624789", symbol: "LINK", decimals: 18 },
+        { address: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984", symbol: "UNI", decimals: 18 }
+    ];
+
+    // 用户自定义代币存储
+    let customTokens = [];
+
+    // 辅助函数：显示/隐藏错误
+    function showError(msg) { errorDiv.innerText = msg; errorDiv.style.display = 'block'; setTimeout(() => errorDiv.style.display = 'none', 5000); }
+    function hideError() { errorDiv.style.display = 'none'; }
+
+    // 更新 UI 连接状态
+    function setConnectedUI(chainId, address) {
+        isConnected = true;
+        currentChainId = chainId;
+        connectionStatusSpan.innerText = '已连接';
+        connectionStatusSpan.style.background = '#22c55e20';
+        connectionStatusSpan.style.color = '#15803d';
+        connectBtn.style.display = 'none';
+        disconnectBtn.style.display = 'inline-flex';
+        infoContainer.style.display = 'block';
+        balancePanel.style.display = 'block';
+        hideError();
+        chainIdSpan.innerText = chainId;
+        addressSpan.innerText = address;
+        currentAddress = address;
+        // 自动刷新余额
+        refreshAllBalances();
+    }
+
+    function setDisconnectedUI() {
+        isConnected = false;
+        currentAddress = null;
+        currentProvider = null;
+        currentSigner = null;
+        connectionStatusSpan.innerText = '未连接';
+        connectionStatusSpan.style.background = '#f1f3f8';
+        connectionStatusSpan.style.color = '#5b6e8c';
+        connectBtn.style.display = 'inline-flex';
+        disconnectBtn.style.display = 'none';
+        infoContainer.style.display = 'none';
+        balancePanel.style.display = 'none';
+        ethBalanceSpan.innerText = '—';
+        tokenListDiv.innerHTML = '';
+        hideError();
+    }
+
+    // ---------- 读取 ETH 余额 ----------
+    async function fetchEthBalance() {
+        if (!currentProvider || !currentAddress) return '0';
+        const balanceWei = await currentProvider.getBalance(currentAddress);
+        return ethers.formatEther(balanceWei);
+    }
+
+    // ---------- 读取 ERC20 代币余额 ----------
+    // 需要 ERC20 的最小 ABI（balanceOf, decimals, symbol）
+    const ERC20_ABI = [
+        "function balanceOf(address owner) view returns (uint256)",
+        "function decimals() view returns (uint8)",
+        "function symbol() view returns (string)"
+    ];
+
+    async function fetchERC20Balance(contractAddress, ownerAddress, provider) {
+        try {
+            const contract = new ethers.Contract(contractAddress, ERC20_ABI, provider);
+            // 读取余额（返回 BigInt）
+            const balanceRaw = await contract.balanceOf(ownerAddress);
+            const decimals = await contract.decimals();
+            let symbol = "";
+            try {
+                symbol = await contract.symbol();
+            } catch(e) { symbol = "Unknown"; }
+            // 格式化余额（根据 decimals）
+            const balanceFormatted = ethers.formatUnits(balanceRaw, decimals);
+            return { balance: balanceFormatted, symbol, decimals };
+        } catch (err) {
+            console.error(`读取代币 ${contractAddress} 失败:`, err);
+            return { balance: "0", symbol: "?", decimals: 18 };
+        }
+    }
+
+    // 刷新所有余额（ETH + 所有配置的 ERC20）
+    async function refreshAllBalances() {
+        if (!isConnected || !currentProvider || !currentAddress) return;
+        // 显示加载状态
+        ethBalanceSpan.innerText = "加载中...";
+        tokenListDiv.innerHTML = '<div style="text-align:center; padding:10px;">⏳ 加载代币余额...</div>';
+        try {
+            // 1. ETH 余额
+            const ethBal = await fetchEthBalance();
+            ethBalanceSpan.innerText = `${ethBal} ETH`;
+
+            // 2. 准备所有要查询的代币（默认 + 自定义）
+            let allTokens = [...tokenList];
+            if (customTokens.length > 0) {
+                // 自定义代币覆盖或追加（这里简单追加，不覆盖相同地址）
+                const existingAddresses = new Set(allTokens.map(t => t.address.toLowerCase()));
+                for (let ct of customTokens) {
+                    if (!existingAddresses.has(ct.address.toLowerCase())) {
+                        allTokens.push(ct);
+                    }
+                }
+            }
+            // 渲染每个代币
+            tokenListDiv.innerHTML = '';
+            for (const token of allTokens) {
+                const { balance, symbol, decimals } = await fetchERC20Balance(token.address, currentAddress, currentProvider);
+                const displaySymbol = token.symbol || symbol || "Token";
+                // 处理小数点后过多显示（最多6位）
+                let displayBalance = parseFloat(balance).toFixed(6);
+                const row = document.createElement('div');
+                row.className = 'token-row';
+                row.innerHTML = `
+                    <span class="token-symbol">🪙 ${displaySymbol}</span>
+                    <span class="token-balance">${displayBalance}</span>
+                `;
+                tokenListDiv.appendChild(row);
+            }
+            if (allTokens.length === 0) {
+                tokenListDiv.innerHTML = '<div style="padding: 12px; text-align:center;">未配置代币，可在下方添加 ERC20 地址</div>';
+            }
+        } catch (err) {
+            console.error(err);
+            showError("刷新余额失败: " + err.message);
+            tokenListDiv.innerHTML = '<div style="color:red;">读取失败，请检查网络或重试</div>';
+        }
+    }
+
+    // 更新自定义代币列表（从输入框读取）
+    function updateCustomTokens() {
+        const addr1 = token1AddressInput.value.trim();
+        const sym1 = token1SymbolInput.value.trim();
+        const addr2 = token2AddressInput.value.trim();
+        const sym2 = token2SymbolInput.value.trim();
+        let newCustom = [];
+        if (addr1 && ethers.isAddress(addr1)) {
+            newCustom.push({ address: addr1, symbol: sym1 || "Token1", decimals: 18 });
+        }
+        if (addr2 && ethers.isAddress(addr2)) {
+            newCustom.push({ address: addr2, symbol: sym2 || "Token2", decimals: 18 });
+        }
+        customTokens = newCustom;
+        if (isConnected) {
+            refreshAllBalances();
+        } else {
+            showError("请先连接钱包再更新代币");
+        }
+    }
+
+    // ---------- 钱包连接逻辑（复用之前） ----------
+    async function connectWallet() {
+        hideError();
+        connectBtn.disabled = true;
+        connectBtn.innerText = '⏳ 连接中...';
+        try {
+            if (!window.ethereum) throw new Error('❌ 未检测到 MetaMask，请先安装插件。');
+            const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+            if (!accounts || accounts.length === 0) throw new Error('授权失败');
+            const address = accounts[0];
+            const provider = new ethers.BrowserProvider(window.ethereum);
+            const signer = await provider.getSigner(); // 用于只读，实际上不需要签名，但保留
+            const network = await provider.getNetwork();
+            const chainId = Number(network.chainId);
+            // 检查是否为 Sepolia（推荐）
+            if (chainId !== 11155111) {
+                showError("⚠️ 当前网络不是 Sepolia 测试网，请切换至 Sepolia 以获得正确的代币余额展示。");
+            }
+            currentProvider = provider;
+            currentSigner = signer;
+            currentAddress = address;
+            setConnectedUI(chainId, address);
+            setupEventListeners();
+        } catch (err) {
+            let friendlyMsg = err.message;
+            if (err.code === 4001) friendlyMsg = '用户拒绝了连接请求。';
+            else if (err.code === -32002) friendlyMsg = '已有请求，请检查钱包弹窗。';
+            showError(friendlyMsg);
+            setDisconnectedUI();
+        } finally {
+            connectBtn.disabled = false;
+            connectBtn.innerText = '🔗 连接钱包';
+        }
+    }
+
+    function disconnectWallet() {
+        if (window.ethereum && window.ethereum.removeListener) {
+            window.ethereum.removeListener('accountsChanged', accountsChangedHandler);
+            window.ethereum.removeListener('chainChanged', chainChangedHandler);
+        }
+        setDisconnectedUI();
+    }
+
+    async function accountsChangedHandler(accounts) {
+        if (!isConnected) return;
+        if (accounts.length === 0) {
+            showError("钱包已断开连接");
+            setDisconnectedUI();
+            return;
+        }
+        const newAddress = accounts[0];
+        if (newAddress !== currentAddress) {
+            currentAddress = newAddress;
+            addressSpan.innerText = newAddress;
+            await refreshAllBalances();
+        } else {
+            await refreshAllBalances(); // 同一账户，刷新余额（可能主网余额变化）
+        }
+    }
+
+    async function chainChangedHandler() {
+        if (!isConnected) return;
+        try {
+            const newProvider = new ethers.BrowserProvider(window.ethereum);
+            const network = await newProvider.getNetwork();
+            const newChainId = Number(network.chainId);
+            currentProvider = newProvider;
+            currentSigner = await newProvider.getSigner();
+            currentChainId = newChainId;
+            chainIdSpan.innerText = newChainId;
+            if (newChainId !== 11155111) {
+                showError("网络已切换，代币地址可能不适用于当前链，请切换回 Sepolia 以获得正确数据");
+            }
+            await refreshAllBalances();
+        } catch (err) {
+            console.error("网络切换处理失败", err);
+        }
+    }
+
+    function setupEventListeners() {
+        if (!window.ethereum) return;
+        window.ethereum.removeListener('accountsChanged', accountsChangedHandler);
+        window.ethereum.removeListener('chainChanged', chainChangedHandler);
+        window.ethereum.on('accountsChanged', accountsChangedHandler);
+        window.ethereum.on('chainChanged', chainChangedHandler);
+    }
+
+    // 自动检查已有授权
+    async function autoCheckConnection() {
+        if (window.ethereum && window.ethereum.selectedAddress) {
+            await connectWallet();
+        }
+    }
+
+    // 刷新按钮
+    refreshBtn.addEventListener('click', () => {
+        if (isConnected) refreshAllBalances();
+        else showError("未连接钱包");
+    });
+    updateTokensBtn.addEventListener('click', updateCustomTokens);
+
+    // 绑定按钮
+    connectBtn.addEventListener('click', connectWallet);
+    disconnectBtn.addEventListener('click', disconnectWallet);
+
+    // 页面启动
+    autoCheckConnection();
+</script>
+</body>
+</html>
